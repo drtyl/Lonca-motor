@@ -1,0 +1,78 @@
+# lonca-motor: llama.cpp kaynağını getirir (geçmişsiz, hafif)
+# Çalıştırma: GitHub → Actions → kaynak-al → Run workflow
+
+name: kaynak-al
+
+on:
+  workflow_dispatch:
+    inputs:
+      surum:
+        description: "llama.cpp sürüm etiketi (boş bırak = en son sürüm)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  al:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repoyu al
+        uses: actions/checkout@v4
+
+      - name: Sürümü belirle
+        id: surum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISTENEN: ${{ inputs.surum }}
+        run: |
+          if [ -n "$ISTENEN" ]; then
+            ETIKET="$ISTENEN"
+          else
+            ETIKET=$(gh release view --repo ggml-org/llama.cpp --json tagName -q .tagName)
+          fi
+          echo "etiket=$ETIKET" >> "$GITHUB_OUTPUT"
+          echo "llama.cpp sürümü: $ETIKET"
+
+      - name: Kaynağı indir
+        env:
+          ETIKET: ${{ steps.surum.outputs.etiket }}
+        run: |
+          curl -fsSL "https://github.com/ggml-org/llama.cpp/archive/refs/tags/$ETIKET.tar.gz" -o /tmp/kaynak.tar.gz
+          mkdir -p /tmp/kaynak
+          tar -xzf /tmp/kaynak.tar.gz -C /tmp/kaynak --strip-components=1
+
+      - name: Repoya kopyala
+        env:
+          ETIKET: ${{ steps.surum.outputs.etiket }}
+        run: |
+          # .github: bizim iş akışlarımız ezilmesin
+          # models, media: test dosyaları ve görseller, derleme için gerekmez
+          rsync -a \
+            --exclude='.github' \
+            --exclude='.git' \
+            --exclude='models' \
+            --exclude='media' \
+            /tmp/kaynak/ ./
+          echo "$ETIKET" > SURUM.txt
+
+      - name: Kaydet ve gönder
+        env:
+          ETIKET: ${{ steps.surum.outputs.etiket }}
+        run: |
+          git config user.name "lonca-bot"
+          git config user.email "lonca-bot@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Değişiklik yok, zaten bu sürüm var."
+          else
+            git commit -m "llama.cpp $ETIKET kaynağı eklendi"
+            git push
+          fi
+          {
+            echo "## Kaynak hazır"
+            echo "llama.cpp sürümü: \`$ETIKET\`"
+            echo ""
+            echo "Sıradaki adım: Actions → **derle-test** → Run workflow"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,103 @@
+# lonca-motor: kodu derler, küçük bir Qwen modeliyle Türkçe test eder
+# Her push'ta kendiliğinden çalışır.
+# Elle çalıştırma: GitHub → Actions → derle-test → Run workflow (istersen kendi sorunu yaz)
+
+name: derle-test
+
+on:
+  push:
+    paths-ignore:
+      - '**.md'
+      - 'SURUM.txt'
+  workflow_dispatch:
+    inputs:
+      soru:
+        description: "Modele verilecek metin"
+        required: false
+        default: ""
+
+env:
+  MODEL_REPO: lmstudio-community/Qwen3.5-0.8B-GGUF
+  MODEL_TUR: Q4_K_M
+  VARSAYILAN_SORU: "Türkiye'nin başkenti neresidir? Cevap:"
+
+jobs:
+  derle-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repoyu al
+        uses: actions/checkout@v4
+
+      - name: Kaynak var mı?
+        run: |
+          if [ ! -f CMakeLists.txt ]; then
+            echo "::error::Kaynak yok. Önce 'kaynak-al' iş akışını çalıştır."
+            exit 1
+          fi
+
+      - name: Derleme önbelleği (ccache)
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: lonca-motor
+
+      - name: Derle
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_CURL=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build -j 4 --target llama-simple
+
+      - name: Model dosyasını bul
+        id: model
+        run: |
+          DOSYA=$(curl -fsSL "https://huggingface.co/api/models/$MODEL_REPO" \
+            | jq -r --arg t "$MODEL_TUR" '.siblings[].rfilename | select(endswith($t + ".gguf"))' \
+            | head -n 1)
+          if [ -z "$DOSYA" ]; then
+            echo "::error::Modelde $MODEL_TUR dosyası bulunamadı."
+            exit 1
+          fi
+          echo "dosya=$DOSYA" >> "$GITHUB_OUTPUT"
+          echo "Model dosyası: $DOSYA"
+
+      - name: Model önbelleği
+        uses: actions/cache@v4
+        with:
+          path: model.gguf
+          key: model-${{ steps.model.outputs.dosya }}
+
+      - name: Modeli indir (ilk seferde)
+        env:
+          DOSYA: ${{ steps.model.outputs.dosya }}
+        run: |
+          if [ ! -f model.gguf ]; then
+            curl -fL "https://huggingface.co/$MODEL_REPO/resolve/main/$DOSYA" -o model.gguf
+          fi
+          ls -lh model.gguf
+
+      - name: Test et
+        env:
+          SORU: ${{ inputs.soru }}
+        run: |
+          [ -z "$SORU" ] && SORU="$VARSAYILAN_SORU"
+          ./build/bin/llama-simple -m model.gguf -n 64 "$SORU" > cevap.txt 2> kayit.txt || {
+            echo "::error::Model çalışırken hata oluştu"
+            tail -n 30 kayit.txt
+            exit 1
+          }
+          cat cevap.txt
+          {
+            echo "## Model cevabı"
+            echo ""
+            echo '```'
+            cat cevap.txt
+            echo '```'
+            echo ""
+            echo "### Hız"
+            echo '```'
+            grep -iE "speed|eval time|t/s" kayit.txt | tail -n 5 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
