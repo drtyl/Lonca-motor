@@ -1,0 +1,23 @@
+# Lonca'nın telefondaki dil motoru: llama.cpp + kopru.cpp tek bir .so dosyası olur.
+# Deponun geri kalanına dokunmaz, yalnızca onu kullanır.
+cmake_minimum_required(VERSION 3.18)
+project(loncamotor C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+foreach(kapali GGML_OPENMP GGML_NATIVE LLAMA_BUILD_COMMON LLAMA_BUILD_TESTS LLAMA_BUILD_TOOLS LLAMA_BUILD_EXAMPLES LLAMA_BUILD_SERVER LLAMA_BUILD_APP)
+  set(${kapali} OFF CACHE BOOL "" FORCE)
+endforeach()
+if(NOT DEFINED MOTOR_KAYNAK)
+  set(MOTOR_KAYNAK "${CMAKE_CURRENT_SOURCE_DIR}/..")
+endif()
+add_subdirectory("${MOTOR_KAYNAK}" llama)
+add_library(loncamotor SHARED kopru.cpp)
+target_include_directories(loncamotor PRIVATE "${MOTOR_KAYNAK}/vendor")
+target_link_libraries(loncamotor PRIVATE llama)
+if(ANDROID)
+  target_link_libraries(loncamotor PRIVATE log)
+  # yalnızca kabuğun çağırdığı işlevler dışarıdan görünür; dosya küçülür
+  target_link_options(loncamotor PRIVATE -Wl,--exclude-libs,ALL -Wl,--gc-sections -Wl,-z,max-page-size=16384)
+endif()
